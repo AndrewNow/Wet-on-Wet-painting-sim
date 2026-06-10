@@ -15,6 +15,13 @@ export interface WetnessParams {
    * modulated ±40% by low-frequency paper noise (see wetness.frag).
    */
   dryingSpeed: number;
+  /**
+   * Capillary creep rate (per second). Moisture wicks from a wetter
+   * neighbourhood into drier texels, channelled by static paper-fibre noise,
+   * so wet fronts advance as ragged filaments instead of smooth circles.
+   * This is what produces the branching/striated bleed edges.
+   */
+  capillarySpread: number;
   /** Wetness deposited under a paint stroke (pigment carries moisture). */
   brushWetness: number;
   /** Wetness deposited by the dedicated water tool. */
@@ -25,6 +32,7 @@ export interface WetnessParams {
 
 export const DEFAULT_WETNESS: WetnessParams = {
   dryingSpeed: 0.016,
+  capillarySpread: 0.9,
   brushWetness: 0.4,
   waterToolWetness: 0.65,
   waterToolRadiusScale: 1.6,

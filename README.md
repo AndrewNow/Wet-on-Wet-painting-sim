@@ -35,10 +35,17 @@ tide lines.
   energetic trails. Every stroke carries a little moisture.
 - **Scroll** (or the toolbar slider) to resize the brush.
 - **Water tool** (droplet) wets the paper without pigment — pre-wet ahead of a
-  stroke, or re-wet dried paint to set it bleeding again.
-- **Mixing well** (bottom right): drag swatches into it and they physically
-  swirl together via the same fluid sim. Sample the blend with the eyedropper
-  to save a custom swatch (persists for the session).
+  stroke, or re-wet dried paint to set it bleeding again. Wetness compounds
+  toward a saturation ceiling, and saturated zones dry ~3.5x slower.
+- **Bleach tool** (burst) lifts pigment toward bare paper with an outward
+  radial bloom — wet zones spread dramatically wider before lifting.
+- **Sponge tool** absorbs pigment and moisture together with an irregular
+  footprint. Slow passes absorb more; dry paint barely lifts.
+- **Mixing well** (bottom right): click to deposit the selected pigment, or
+  drag swatches in — they physically swirl together via the same fluid sim.
+  The water tool dilutes the well (lighter, thinner). Sample the blend with
+  the eyedropper to save a custom swatch that carries its dilution into
+  strokes (persists for the session).
 - **Flow (auto-flow)**: a low-amplitude curl-noise field gently stirs wet paint
   on its own.
 - **Wash away**: clear the sheet.

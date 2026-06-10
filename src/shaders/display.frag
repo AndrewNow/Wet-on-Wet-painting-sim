@@ -53,6 +53,12 @@ vec3 ksToReflectance(vec3 ks) {
   return 1.0 + ks - sqrt(ks * ks + 2.0 * ks);
 }
 
+// Remap low densities so the ghost halo dissolves into the paper grain
+// instead of floating on top of it.
+float remapCoverage(float a) {
+  return a * smoothstep(0.02, 0.15, a);
+}
+
 void main() {
   // --- Paper -------------------------------------------------------------
   float tooth = noise(vUv * 720.0);
@@ -62,7 +68,7 @@ void main() {
   vec3 paper = uPaperColor * grain;
 
   vec4 dye = texture2D(uDye, vUv);
-  float amount = dye.a;
+  float amount = remapCoverage(dye.a);
   float wet = texture2D(uWetness, vUv).r;
 
   // --- Wet sheen: quiet darkening + desaturation of the surface -----------
@@ -71,10 +77,10 @@ void main() {
   paper = mix(paper, mix(paper, vec3(lum), 0.3) * 0.962, sheen * 0.55);
 
   // --- Tide line: coverage gradient where the region has dried ------------
-  float cl = texture2D(uDye, vUv - vec2(uTexelSize.x * 1.5, 0.0)).a;
-  float cr = texture2D(uDye, vUv + vec2(uTexelSize.x * 1.5, 0.0)).a;
-  float cb = texture2D(uDye, vUv - vec2(0.0, uTexelSize.y * 1.5)).a;
-  float ct = texture2D(uDye, vUv + vec2(0.0, uTexelSize.y * 1.5)).a;
+  float cl = remapCoverage(texture2D(uDye, vUv - vec2(uTexelSize.x * 1.5, 0.0)).a);
+  float cr = remapCoverage(texture2D(uDye, vUv + vec2(uTexelSize.x * 1.5, 0.0)).a);
+  float cb = remapCoverage(texture2D(uDye, vUv - vec2(0.0, uTexelSize.y * 1.5)).a);
+  float ct = remapCoverage(texture2D(uDye, vUv + vec2(0.0, uTexelSize.y * 1.5)).a);
   float edge = length(vec2(cr - cl, ct - cb));
   float dryness = 1.0 - smoothstep(0.0, 0.5, wet);
   float tide = clamp(edge * 2.4, 0.0, 1.0) * dryness * uTideStrength;

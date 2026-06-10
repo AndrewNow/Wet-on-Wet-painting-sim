@@ -24,6 +24,7 @@ import divergenceFrag from '../shaders/divergence.frag?raw';
 import pressureFrag from '../shaders/pressure.frag?raw';
 import gradientFrag from '../shaders/gradient.frag?raw';
 import splatFrag from '../shaders/splat.frag?raw';
+import liftFrag from '../shaders/lift.frag?raw';
 import wetnessFrag from '../shaders/wetness.frag?raw';
 import forcesFrag from '../shaders/forces.frag?raw';
 import displayFrag from '../shaders/display.frag?raw';
@@ -33,7 +34,10 @@ export interface SimParams {
   viscosity: number;
   /** Pigment spread per second in fully wet regions. */
   diffusion: number;
-  /** Velocity decay per second while wet (keep high — paint, not water). */
+  /**
+   * Velocity decay per second while wet. Keep low so momentum survives the
+   * stroke and ink continues to run on its own — high-viscosity water.
+   */
   dissipationWet: number;
   /** Velocity decay per second when dry (near-total lock). */
   dissipationDry: number;
@@ -45,6 +49,14 @@ export interface SimParams {
   splatForce: number;
   /** Ragged-edge intensity of splats, 0..1. */
   edgeNoise: number;
+  /** Outward radial impulse of the bleach bloom, texels/sec at full falloff. */
+  bleachForce: number;
+  /**
+   * Outward radial impulse carried by the water tool. Amplified by local
+   * wetness in the splat shader, so water dropped onto wet pigment shoves it
+   * outward into a bloom (the classic back-run push).
+   */
+  waterBloomForce: number;
   pressureIterations: number;
   autoFlow: boolean;
   autoFlowAmplitude: number;
@@ -52,14 +64,16 @@ export interface SimParams {
 }
 
 export const DEFAULT_PARAMS: SimParams = {
-  viscosity: 0.85,
+  viscosity: 0.4,
   diffusion: 9,
-  dissipationWet: 1.7,
+  dissipationWet: 0.55,
   dissipationDry: 14,
-  edgeDrift: 9,
+  edgeDrift: 10.5,
   tideStrength: 0.55,
-  splatForce: 1500,
-  edgeNoise: 0.7,
+  splatForce: 1000,
+  edgeNoise: 0.85,
+  bleachForce: 240,
+  waterBloomForce: 110,
   pressureIterations: 22,
   autoFlow: false,
   autoFlowAmplitude: 42,
@@ -98,7 +112,47 @@ interface WaterSplat {
   wetAdd: number;
 }
 
-type Splat = PaintSplat | WaterSplat;
+interface BleachSplat {
+  kind: 'bleach';
+  x: number;
+  y: number;
+  radius: number;
+  strength: number;
+}
+
+interface SpongeSplat {
+  kind: 'sponge';
+  x: number;
+  y: number;
+  radius: number;
+  strength: number;
+}
+
+interface DiluteSplat {
+  kind: 'dilute';
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  radius: number;
+  strength: number;
+}
+
+type Splat = PaintSplat | WaterSplat | BleachSplat | SpongeSplat | DiluteSplat;
+
+interface SplatOptions {
+  x: number;
+  y: number;
+  value: [number, number, number];
+  valueW?: number;
+  radius: number;
+  edgeNoise?: number;
+  clampResult?: boolean;
+  /** Accumulate asymptotically toward 1 instead of adding linearly. */
+  saturating?: boolean;
+  /** Outward radial velocity impulse; value[0] carries force magnitude. */
+  radialPush?: boolean;
+}
 
 interface DoubleFBO {
   read: THREE.WebGLRenderTarget;
@@ -210,6 +264,7 @@ export class FluidSim {
       }),
       splat: make(splatFrag, {
         uTarget: { value: null },
+        uWetness: { value: null },
         uAspect: { value: 1 },
         uValue: { value: new THREE.Vector3() },
         uValueW: { value: 0 },
@@ -218,6 +273,18 @@ export class FluidSim {
         uEdgeNoise: { value: 0.7 },
         uSeed: { value: 0 },
         uClampResult: { value: 0 },
+        uSaturating: { value: 0 },
+        uRadialPush: { value: 0 },
+      }),
+      lift: make(liftFrag, {
+        uTarget: { value: null },
+        uWetness: { value: null },
+        uAspect: { value: 1 },
+        uPoint: { value: new THREE.Vector2() },
+        uRadius: { value: 0.01 },
+        uStrength: { value: 0 },
+        uWetInfluence: { value: 0 },
+        uSeed: { value: 0 },
       }),
       wetness: make(wetnessFrag, {
         uWetness: { value: null },
@@ -225,6 +292,7 @@ export class FluidSim {
         uTexelSize: { value: new THREE.Vector2() },
         uDt: { value: 0 },
         uDryingSpeed: { value: 0 },
+        uCapillary: { value: 0 },
         uTime: { value: 0 },
       }),
       forces: make(forcesFrag, {
@@ -297,6 +365,30 @@ export class FluidSim {
     wetAdd = this.params.wetness.waterToolWetness,
   ): void {
     this.splatQueue.push({ kind: 'water', x, y, dx, dy, radius, wetAdd });
+  }
+
+  /**
+   * Lift dye toward bare paper with an outward radial bloom. Local wetness
+   * amplifies the bloom radius; repeated application converges to paper.
+   */
+  splatBleach(x: number, y: number, radius: number, strength = 0.35): void {
+    this.splatQueue.push({ kind: 'bleach', x, y, radius, strength });
+  }
+
+  /**
+   * Absorb pigment and moisture together. Effectiveness is gated by local
+   * wetness — dry paint barely lifts under a sponge.
+   */
+  splatSponge(x: number, y: number, radius: number, strength: number): void {
+    this.splatQueue.push({ kind: 'sponge', x, y, radius, strength });
+  }
+
+  /**
+   * Thin the dye field without touching wetness — water added to a standing
+   * pool (the mixing well). Carries a gentle stirring impulse.
+   */
+  splatDilute(x: number, y: number, dx: number, dy: number, radius: number, strength = 0.18): void {
+    this.splatQueue.push({ kind: 'dilute', x, y, dx, dy, radius, strength });
   }
 
   /** Wash everything away. */
@@ -411,26 +503,41 @@ export class FluidSim {
     this.renderer.clear(true, false, false);
   }
 
-  private applySplat(
+  private applySplat(fbo: DoubleFBO, opts: SplatOptions): void {
+    const mat = this.materials.splat;
+    mat.uniforms.uTarget.value = fbo.read.texture;
+    mat.uniforms.uWetness.value = this.wetness.read.texture;
+    mat.uniforms.uAspect.value = this.aspect;
+    (mat.uniforms.uValue.value as THREE.Vector3).set(...opts.value);
+    mat.uniforms.uValueW.value = opts.valueW ?? 0;
+    (mat.uniforms.uPoint.value as THREE.Vector2).set(opts.x, opts.y);
+    mat.uniforms.uRadius.value = opts.radius;
+    mat.uniforms.uEdgeNoise.value = opts.edgeNoise ?? 0.15;
+    mat.uniforms.uSeed.value = Math.random() * 100;
+    mat.uniforms.uClampResult.value = opts.clampResult ? 1 : 0;
+    mat.uniforms.uSaturating.value = opts.saturating ? 1 : 0;
+    mat.uniforms.uRadialPush.value = opts.radialPush ? 1 : 0;
+    this.blit(mat, fbo.write);
+    fbo.swap();
+  }
+
+  private applyLift(
     fbo: DoubleFBO,
     x: number,
     y: number,
-    value: [number, number, number],
-    valueW: number,
     radius: number,
-    edgeNoise: number,
-    clampResult: boolean,
+    strength: number,
+    wetInfluence: number,
   ): void {
-    const mat = this.materials.splat;
+    const mat = this.materials.lift;
     mat.uniforms.uTarget.value = fbo.read.texture;
+    mat.uniforms.uWetness.value = this.wetness.read.texture;
     mat.uniforms.uAspect.value = this.aspect;
-    (mat.uniforms.uValue.value as THREE.Vector3).set(...value);
-    mat.uniforms.uValueW.value = valueW;
     (mat.uniforms.uPoint.value as THREE.Vector2).set(x, y);
     mat.uniforms.uRadius.value = radius;
-    mat.uniforms.uEdgeNoise.value = edgeNoise;
+    mat.uniforms.uStrength.value = strength;
+    mat.uniforms.uWetInfluence.value = wetInfluence;
     mat.uniforms.uSeed.value = Math.random() * 100;
-    mat.uniforms.uClampResult.value = clampResult ? 1 : 0;
     this.blit(mat, fbo.write);
     fbo.swap();
   }
@@ -438,47 +545,111 @@ export class FluidSim {
   private flushSplats(): void {
     const p = this.params;
     for (const splat of this.splatQueue) {
-      const force: [number, number, number] = [
-        splat.dx * p.splatForce,
-        splat.dy * p.splatForce,
-        0,
-      ];
-      // Water pushes gently; paint carries momentum.
-      const forceScale = splat.kind === 'water' ? 0.35 : 1;
-      this.applySplat(
-        this.velocity,
-        splat.x,
-        splat.y,
-        [force[0] * forceScale, force[1] * forceScale, 0],
-        0,
-        splat.radius * 1.2,
-        0.15,
-        false,
-      );
+      switch (splat.kind) {
+        case 'paint': {
+          this.applySplat(this.velocity, {
+            x: splat.x,
+            y: splat.y,
+            value: [splat.dx * p.splatForce, splat.dy * p.splatForce, 0],
+            radius: splat.radius * 1.2,
+          });
+          this.applySplat(this.dye, {
+            x: splat.x,
+            y: splat.y,
+            value: [
+              splat.ks[0] * splat.amount,
+              splat.ks[1] * splat.amount,
+              splat.ks[2] * splat.amount,
+            ],
+            valueW: splat.amount,
+            radius: splat.radius,
+            edgeNoise: p.edgeNoise,
+          });
+          this.applySplat(this.wetness, {
+            x: splat.x,
+            y: splat.y,
+            value: [splat.wetAdd, 0, 0],
+            radius: splat.radius * 0.9,
+            edgeNoise: 0.35,
+            saturating: true,
+            clampResult: true,
+          });
+          break;
+        }
 
-      if (splat.kind === 'paint') {
-        this.applySplat(
-          this.dye,
-          splat.x,
-          splat.y,
-          [splat.ks[0] * splat.amount, splat.ks[1] * splat.amount, splat.ks[2] * splat.amount],
-          splat.amount,
-          splat.radius,
-          p.edgeNoise,
-          false,
-        );
+        case 'water': {
+          // Water pushes gently; wetness compounds toward saturation.
+          this.applySplat(this.velocity, {
+            x: splat.x,
+            y: splat.y,
+            value: [splat.dx * p.splatForce * 0.35, splat.dy * p.splatForce * 0.35, 0],
+            radius: splat.radius * 1.2,
+          });
+          // Outward bloom: water landing on wet pigment drives it away from
+          // the drop point. The shader scales this by local wetness, so water
+          // on dry paper barely pushes while a wet pool blooms wide.
+          this.applySplat(this.velocity, {
+            x: splat.x,
+            y: splat.y,
+            value: [p.waterBloomForce, 0, 0],
+            radius: splat.radius * 1.3,
+            edgeNoise: 0.4,
+            radialPush: true,
+          });
+          this.applySplat(this.wetness, {
+            x: splat.x,
+            y: splat.y,
+            value: [splat.wetAdd, 0, 0],
+            radius: splat.radius * 1.15,
+            edgeNoise: 0.35,
+            saturating: true,
+            clampResult: true,
+          });
+          break;
+        }
+
+        case 'bleach': {
+          // Push pigment outward first, then lift — the bright perimeter
+          // halo forms as displaced pigment concentrates at the bloom edge.
+          this.applySplat(this.velocity, {
+            x: splat.x,
+            y: splat.y,
+            value: [p.bleachForce, 0, 0],
+            radius: splat.radius * 1.4,
+            edgeNoise: 0.2,
+            radialPush: true,
+          });
+          this.applyLift(this.dye, splat.x, splat.y, splat.radius, splat.strength, 0);
+          // Bleach is liquid: it carries a little moisture of its own.
+          this.applySplat(this.wetness, {
+            x: splat.x,
+            y: splat.y,
+            value: [0.22, 0, 0],
+            radius: splat.radius * 1.1,
+            edgeNoise: 0.35,
+            saturating: true,
+            clampResult: true,
+          });
+          break;
+        }
+
+        case 'sponge': {
+          this.applyLift(this.dye, splat.x, splat.y, splat.radius, splat.strength, 1);
+          this.applyLift(this.wetness, splat.x, splat.y, splat.radius, splat.strength * 0.9, 0);
+          break;
+        }
+
+        case 'dilute': {
+          this.applyLift(this.dye, splat.x, splat.y, splat.radius, splat.strength, 0);
+          this.applySplat(this.velocity, {
+            x: splat.x,
+            y: splat.y,
+            value: [splat.dx * p.splatForce * 0.35, splat.dy * p.splatForce * 0.35, 0],
+            radius: splat.radius * 1.2,
+          });
+          break;
+        }
       }
-
-      this.applySplat(
-        this.wetness,
-        splat.x,
-        splat.y,
-        [splat.wetAdd, 0, 0],
-        0,
-        splat.radius * (splat.kind === 'water' ? 1.15 : 0.9),
-        0.35,
-        true,
-      );
     }
     this.splatQueue.length = 0;
   }
@@ -543,6 +714,7 @@ export class FluidSim {
     (wet.uniforms.uTexelSize.value as THREE.Vector2).copy(this.wetness.texelSize);
     wet.uniforms.uDt.value = dt;
     wet.uniforms.uDryingSpeed.value = p.wetness.dryingSpeed;
+    wet.uniforms.uCapillary.value = p.wetness.capillarySpread;
     wet.uniforms.uTime.value = this.elapsed;
     this.blit(wet, this.wetness.write);
     this.wetness.swap();

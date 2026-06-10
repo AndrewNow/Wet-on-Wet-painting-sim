@@ -1,12 +1,12 @@
 import type { PointerEvent } from 'react';
-import type { Tool } from './PaintCanvas';
+import type { Swatch, Tool } from './PaintCanvas';
 
 interface ToolbarProps {
-  swatches: string[];
-  activeColor: string;
+  swatches: Swatch[];
+  activeSwatch: Swatch;
   tool: Tool;
   onToolChange: (tool: Tool) => void;
-  onSwatchPointerDown: (hex: string, e: PointerEvent) => void;
+  onSwatchPointerDown: (swatch: Swatch, e: PointerEvent) => void;
   /** Brush size mapped to 0..1. */
   brushNorm: number;
   onBrushNormChange: (t: number) => void;
@@ -22,7 +22,7 @@ const textButton = ' whitespace-nowrap font-serif-display text-[11px] uppercase 
 
 export default function Toolbar({
   swatches,
-  activeColor,
+  activeSwatch,
   tool,
   onToolChange,
   onSwatchPointerDown,
@@ -32,24 +32,32 @@ export default function Toolbar({
   onAutoFlowToggle,
   onClear,
 }: ToolbarProps) {
+  /** Clicking the active tool returns to the paint brush. */
+  const toggleTool = (next: Tool) => onToolChange(tool === next ? 'paint' : next);
+
   return (
     <nav
       className="fixed bottom-[26px] left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-chrome-border bg-chrome px-[18px] py-2.5 shadow-[0_6px_24px_rgba(45,38,28,0.07)] backdrop-blur-md max-md:max-w-[calc(100vw-20px)] max-md:gap-2 max-md:overflow-x-auto max-md:px-3 max-md:py-2"
       aria-label="painting tools"
     >
       <div className="flex items-center gap-[9px]">
-        {swatches.map((hex) => (
+        {swatches.map((swatch) => (
           <button
-            key={hex}
+            key={`${swatch.hex}:${swatch.dilution}`}
             type="button"
             className={`h-[21px] w-[21px] cursor-pointer touch-none rounded-full border border-[rgba(58,50,40,0.18)] p-0 transition-[transform,box-shadow] duration-200 hover:scale-[1.12]${
-              hex === activeColor && tool === 'paint'
+              swatch.hex === activeSwatch.hex &&
+              swatch.dilution === activeSwatch.dilution &&
+              tool === 'paint'
                 ? ' shadow-[0_0_0_2px_rgba(245,240,229,0.9),0_0_0_3.5px_rgba(58,50,40,0.55)]'
                 : ''
             }`}
-            style={{ backgroundColor: hex }}
-            onPointerDown={(e) => onSwatchPointerDown(hex, e)}
-            aria-label={`pigment ${hex}`}
+            style={{
+              backgroundColor: swatch.hex,
+              opacity: 1 - swatch.dilution * 0.45,
+            }}
+            onPointerDown={(e) => onSwatchPointerDown(swatch, e)}
+            aria-label={`pigment ${swatch.hex}${swatch.dilution > 0 ? ', diluted' : ''}`}
           />
         ))}
       </div>
@@ -59,7 +67,7 @@ export default function Toolbar({
       <button
         type="button"
         className={toolButton + (tool === 'water' ? toolButtonActive : '')}
-        onClick={() => onToolChange(tool === 'water' ? 'paint' : 'water')}
+        onClick={() => toggleTool('water')}
         aria-label="water brush"
         aria-pressed={tool === 'water'}
       >
@@ -71,6 +79,49 @@ export default function Toolbar({
             strokeWidth="1.5"
             strokeLinejoin="round"
           />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        className={toolButton + (tool === 'bleach' ? toolButtonActive : '')}
+        onClick={() => toggleTool('bleach')}
+        aria-label="bleach — lifts and blooms pigment"
+        aria-pressed={tool === 'bleach'}
+      >
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <path
+            d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9L18 18M18 6l-2.1 2.1M8.1 15.9L6 18"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        className={toolButton + (tool === 'sponge' ? toolButtonActive : '')}
+        onClick={() => toggleTool('sponge')}
+        aria-label="sponge — absorbs pigment and moisture"
+        aria-pressed={tool === 'sponge'}
+      >
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+          <rect
+            x="4"
+            y="7.5"
+            width="16"
+            height="9"
+            rx="3.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+          />
+          <circle cx="9" cy="11" r="0.8" fill="currentColor" />
+          <circle cx="13.5" cy="13.5" r="0.8" fill="currentColor" />
+          <circle cx="15.5" cy="10.5" r="0.8" fill="currentColor" />
         </svg>
       </button>
 

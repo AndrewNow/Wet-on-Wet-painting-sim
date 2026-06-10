@@ -1,14 +1,19 @@
 /**
- * A small circular mixing well driven by its own always-wet FluidSim
- * instance. Swatches dragged in from the toolbar are splatted as K/S
- * pigment and physically swirl together; the eyedropper samples the
- * result as a new custom swatch.
+ * A circular mixing well driven by its own always-wet FluidSim instance —
+ * a medium-aware palette. Pigment concentration drives value and body:
+ *
+ *  - Click with a pigment selected to deposit a concentrated mass.
+ *  - Click/drag with the water tool to dilute — lighter, thinner, and the
+ *    dilution carries into strokes painted with a sampled swatch.
+ *  - Drag to stir. Dye lives in K/S space, so blending is Kubelka-Munk.
+ *  - The eyedropper samples the blend (color + dilution) as a new swatch.
  */
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { FluidSim } from '../lib/fluidSim';
 import { hexToKS, rgbToHex } from '../lib/spectralMix';
 import { MIXER_WETNESS } from '../lib/wetness';
+import type { Swatch, Tool } from './PaintCanvas';
 
 export interface MixerApi {
   addPigment(hex: string): void;
@@ -17,18 +22,31 @@ export interface MixerApi {
 
 interface PaletteMixerProps {
   apiRef: RefObject<MixerApi | null>;
-  onSample: (hex: string) => void;
+  onSample: (swatch: Swatch) => void;
+  tool: Tool;
+  activeSwatch: Swatch;
 }
 
-export default function PaletteMixer({ apiRef, onSample }: PaletteMixerProps) {
+/** Pigment deposited by a click into the well. */
+const DEPOSIT_AMOUNT = 1.5;
+/** Dye thinning per dilution splat. */
+const DILUTE_STRENGTH = 0.16;
+
+export default function PaletteMixer({ apiRef, onSample, tool, activeSwatch }: PaletteMixerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const simRef = useRef<FluidSim | null>(null);
   const [eyedropper, setEyedropper] = useState(false);
+
+  // Concentration bookkeeping: dilution = water / (water + pigment).
+  const pigmentRef = useRef(0);
+  const waterRef = useRef(0);
 
   const eyedropperRef = useRef(eyedropper);
   eyedropperRef.current = eyedropper;
   const onSampleRef = useRef(onSample);
   onSampleRef.current = onSample;
+  const liveRef = useRef({ tool, activeSwatch });
+  liveRef.current = { tool, activeSwatch };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -55,6 +73,11 @@ export default function PaletteMixer({ apiRef, onSample }: PaletteMixerProps) {
     sim.start();
     simRef.current = sim;
 
+    const wellDilution = () => {
+      const total = pigmentRef.current + waterRef.current;
+      return total <= 0 ? 0 : Math.min(0.85, waterRef.current / total);
+    };
+
     apiRef.current = {
       addPigment(hex: string) {
         const ks = hexToKS(hex);
@@ -66,6 +89,7 @@ export default function PaletteMixer({ apiRef, onSample }: PaletteMixerProps) {
           // Nudge the deposit toward the centre so colors meet and mingle.
           sim.splatPaint(x, y, (0.5 - x) * 0.02, (0.5 - y) * 0.02, ks, 0.16, 0.8, 0);
         }
+        pigmentRef.current += 3 * 0.8;
       },
       getWellRect() {
         return canvasRef.current?.getBoundingClientRect() ?? null;
@@ -85,21 +109,44 @@ export default function PaletteMixer({ apiRef, onSample }: PaletteMixerProps) {
 
     const onPointerDown = (e: PointerEvent) => {
       const uv = toUv(e);
+      const { tool: liveTool, activeSwatch: liveSwatch } = liveRef.current;
+
       if (eyedropperRef.current) {
         const [r, g, b] = sim.samplePixel(uv.x, uv.y);
-        onSampleRef.current(rgbToHex([r / 255, g / 255, b / 255]));
+        onSampleRef.current({
+          hex: rgbToHex([r / 255, g / 255, b / 255]),
+          dilution: wellDilution(),
+        });
         setEyedropper(false);
         return;
       }
+
       canvas.setPointerCapture(e.pointerId);
       stirring = true;
       last = uv;
+
+      if (liveTool === 'water') {
+        // Water dilutes: concentration drops, value lightens.
+        sim.splatDilute(uv.x, uv.y, 0, 0, 0.16, DILUTE_STRENGTH);
+        waterRef.current += DILUTE_STRENGTH;
+      } else if (liveTool === 'paint') {
+        // Deposit the selected pigment as a concentrated mass at the click.
+        const ks = hexToKS(liveSwatch.hex);
+        sim.splatPaint(uv.x, uv.y, 0, 0, ks, 0.09, DEPOSIT_AMOUNT, 0);
+        pigmentRef.current += DEPOSIT_AMOUNT * (1 - liveSwatch.dilution);
+        waterRef.current += DEPOSIT_AMOUNT * liveSwatch.dilution;
+      }
     };
 
     const onPointerMove = (e: PointerEvent) => {
       if (!stirring) return;
       const uv = toUv(e);
-      sim.splatWater(uv.x, uv.y, uv.x - last.x, uv.y - last.y, 0.12, 0);
+      if (liveRef.current.tool === 'water') {
+        sim.splatDilute(uv.x, uv.y, uv.x - last.x, uv.y - last.y, 0.12, DILUTE_STRENGTH * 0.4);
+        waterRef.current += DILUTE_STRENGTH * 0.4;
+      } else {
+        sim.splatWater(uv.x, uv.y, uv.x - last.x, uv.y - last.y, 0.12, 0);
+      }
       last = uv;
     };
 
@@ -129,6 +176,8 @@ export default function PaletteMixer({ apiRef, onSample }: PaletteMixerProps) {
     if (!sim) return;
     sim.clear();
     sim.saturate(1);
+    pigmentRef.current = 0;
+    waterRef.current = 0;
   };
 
   const mixerButton =
