@@ -1,0 +1,31 @@
+---
+import PaintCanvas from '../components/PaintCanvas';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="Nijimi — a wet-on-wet paint simulator. Pigment that bleeds, pools, and dries." />
+    <title>Nijimi — wet on wet</title>
+  </head>
+  <body>
+    <PaintCanvas client:only="react" />
+  </body>
+</html>
+
+<style is:global>
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #141210;
+  }
+</style>

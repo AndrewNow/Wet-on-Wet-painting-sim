@@ -1,0 +1,51 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ink-soft: rgba(58, 50, 40, 0.45);
+  --color-ink-mid: rgba(58, 50, 40, 0.66);
+  --color-ink-strong: rgba(40, 34, 27, 0.88);
+  --color-ink-faint: rgba(58, 50, 40, 0.3);
+  --color-chrome: rgba(245, 240, 229, 0.55);
+  --color-chrome-border: rgba(58, 50, 40, 0.1);
+  --font-serif-display: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Times New Roman', serif;
+}
+
+/* Range input track/thumb pseudo-elements cannot be expressed as utilities. */
+.brush-range {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 64px;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.brush-range::-webkit-slider-runnable-track {
+  height: 2px;
+  background: rgba(58, 50, 40, 0.2);
+  border-radius: 1px;
+}
+
+.brush-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--color-ink-mid);
+  border: none;
+}
+
+.brush-range::-moz-range-track {
+  height: 2px;
+  background: rgba(58, 50, 40, 0.2);
+  border-radius: 1px;
+}
+
+.brush-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-ink-mid);
+  border: none;
+}

@@ -1,0 +1,29 @@
+{
+  "name": "nijimi",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Wet-on-wet paint simulator — stable fluids, Kubelka-Munk pigment mixing, drying paper.",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check": "astro check"
+  },
+  "dependencies": {
+    "@astrojs/react": "^5.0.7",
+    "@tailwindcss/vite": "^4.3.0",
+    "astro": "^6.4.5",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "tailwindcss": "^4.3.0",
+    "three": "^0.184.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.9",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@types/three": "^0.184.1",
+    "typescript": "^6.0.3"
+  }
+}
